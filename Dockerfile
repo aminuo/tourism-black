@@ -11,5 +11,4 @@ FROM eclipse-temurin:17-jre
 WORKDIR /app
 COPY --from=build /src/target/*.jar app.jar
 EXPOSE 8081
-ENV SPRING_DATASOURCE_URL=jdbc:sqlite:/app/data/tourism.db
 CMD ["java","-jar","/app/app.jar"]
