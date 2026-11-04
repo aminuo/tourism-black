@@ -7,11 +7,14 @@ import com.example.tourismblack.utils.JWTUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @RestController
 @CrossOrigin
@@ -29,6 +32,16 @@ public class LoginController {
     private String secret;
 
     private static final String WX_LOGIN_URL = "https://api.weixin.qq.com/sns/jscode2session?appid=%s&secret=%s&js_code=%s&grant_type=authorization_code";
+
+    // 密码使用 BCrypt 加盐哈希存储
+    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+
+    // 账号用户名的合法格式：4-20 位字母、数字或下划线
+    private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_]{4,20}$");
+
+    // 账号用户没有微信 openid，用固定前缀 + 用户名合成唯一 openid，
+    // 这样现有按 openid 查用户的逻辑无需改动
+    private static final String PWD_OPENID_PREFIX = "pwd_";
 
     @PostMapping("/login")
     public ResponseResult<Map<String, Object>> login(@RequestBody Map<String, String> request) {
@@ -90,6 +103,79 @@ public class LoginController {
             errorData.put("message", "登录失败：" + e.getMessage());
             return ResponseResult.error(500, errorData);
         }
+    }
+
+    /**
+     * 账号密码注册，注册成功直接签发 token 完成登录
+     */
+    @PostMapping("/register")
+    public ResponseResult<Map<String, Object>> register(@RequestBody Map<String, String> request) {
+        String username = request.get("username");
+        username = username == null ? "" : username.trim();
+        String password = request.get("password");
+
+        if (!USERNAME_PATTERN.matcher(username).matches()) {
+            return buildError(400, "用户名需为4-20位字母、数字或下划线");
+        }
+        if (password == null || password.length() < 6 || password.length() > 32) {
+            return buildError(400, "密码长度需在6-32位之间");
+        }
+        if (userRepository.findByUsername(username) != null) {
+            return buildError(409, "用户名已存在");
+        }
+
+        User user = new User();
+        user.setOpenid(PWD_OPENID_PREFIX + username);
+        // session_key 列非空，账号用户没有微信 session，写空串占位
+        user.setSessionKey("");
+        user.setUsername(username);
+        // 默认昵称取用户名，个人页可直接展示
+        user.setNickName(username);
+        user.setPasswordHash(passwordEncoder.encode(password));
+
+        try {
+            userRepository.save(user);
+        } catch (DataIntegrityViolationException e) {
+            // 并发注册同一用户名时由唯一索引兜底
+            return buildError(409, "用户名已存在");
+        }
+
+        return ResponseResult.success(buildLoginResult(user));
+    }
+
+    /**
+     * 账号密码登录
+     */
+    @PostMapping("/login-password")
+    public ResponseResult<Map<String, Object>> loginByPassword(@RequestBody Map<String, String> request) {
+        String username = request.get("username");
+        username = username == null ? "" : username.trim();
+        String password = request.get("password");
+
+        User user = userRepository.findByUsername(username);
+        // 用户不存在、未设置密码、密码错误统一返回同一提示，不暴露具体原因
+        if (user == null || user.getPasswordHash() == null || password == null
+                || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            return buildError(401, "用户名或密码错误");
+        }
+
+        return ResponseResult.success(buildLoginResult(user));
+    }
+
+    private Map<String, Object> buildLoginResult(User user) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("token", JWTUtil.generateToken(user.getOpenid()));
+        result.put("userId", user.getId());
+        result.put("username", user.getUsername());
+        result.put("nickName", user.getNickName());
+        result.put("avatarUrl", user.getAvatarUrl());
+        return result;
+    }
+
+    private ResponseResult<Map<String, Object>> buildError(int code, String message) {
+        Map<String, Object> errorData = new HashMap<>();
+        errorData.put("message", message);
+        return ResponseResult.error(code, errorData);
     }
 
     @GetMapping("/getUserInfo")

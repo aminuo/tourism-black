@@ -10,6 +10,11 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer id;
     private String openid;
+    // 账号密码登录用户名，微信用户为空
+    private String username;
+    // BCrypt 密码哈希，微信用户为空
+    @Column(name = "password_hash")
+    private String passwordHash;
     @Column(name = "session_key")
     private String sessionKey;
     @Column(name = "create_time", columnDefinition = "DATETIME DEFAULT CURRENT_TIMESTAMP")
@@ -38,6 +43,22 @@ public class User {
 
     public void setOpenid(String openid) {
         this.openid = openid;
+    }
+
+    public String getUsername() {
+        return username;
+    }
+
+    public void setUsername(String username) {
+        this.username = username;
+    }
+
+    public String getPasswordHash() {
+        return passwordHash;
+    }
+
+    public void setPasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
     }
 
     public String getSessionKey() {
